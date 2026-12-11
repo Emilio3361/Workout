@@ -94,7 +94,7 @@ function normalize(d, lbFix){
   for (const e of d.exercises) if (e && e.name) s.exercises.push({id:String(e.id||uid()), name:String(e.name)});
   for (const x of d.sessions){
     if (!x || !Array.isArray(x.entries)) continue;
-    s.sessions.push({id:String(x.id||uid()), date:String(x.date||''), startedAt:+x.startedAt||Date.parse(x.date)||0, finished:!!x.finished,
+    s.sessions.push({id:String(x.id||uid()), name:x.name?String(x.name):'', date:String(x.date||''), startedAt:+x.startedAt||Date.parse(x.date)||0, finished:!!x.finished,
       entries:x.entries.map(en => ({exId:String(en.exId), name:en.name?String(en.name):undefined,
         sets:(Array.isArray(en.sets)?en.sets:[]).map(t => ({id:String(t.id||uid()), w:Math.round((+t.w||0)*f*10)/10, r:+t.r||0}))}))});
   }
@@ -154,7 +154,7 @@ function setRow(exId,t,i,sesId){
 }
 function render(){
   const sub = ui.sub; let title = {workout:'Workout',history:'History',exercises:'Exercises'}[ui.tab], back=false, html='';
-  if (sub && sub.type==='session'){ const s=S.sessions.find(x=>x.id===sub.id); if(!s){ui.sub=null;return render();} title=dateFmt(s.date,{weekday:'long',month:'short',day:'numeric'}); back=true; html=viewSession(s); }
+  if (sub && sub.type==='session'){ const s=S.sessions.find(x=>x.id===sub.id); if(!s){ui.sub=null;return render();} title=(s.name?s.name+' · ':'')+dateFmt(s.date,{month:'short',day:'numeric'}); back=true; html=viewSession(s); }
   else if (sub && sub.type==='exercise'){ const e=exById(sub.id); if(!e){ui.sub=null;return render();} title=e.name; back=true; html=viewExercise(e); }
   else if (ui.tab==='workout') html=viewWorkout(); else if (ui.tab==='history') html=viewHistory(); else html=viewExercises();
   $('hdr').innerHTML = (back?'<button class="ico" data-a="back" aria-label="Back">‹</button>':'')+'<h1>'+esc(title)+'</h1>';
@@ -162,12 +162,22 @@ function render(){
   $('nav').innerHTML = ['workout','history','exercises'].map(t=>'<button class="'+(ui.tab===t?'on':'')+'" data-a="tab" data-id="'+t+'">'+t[0].toUpperCase()+t.slice(1)+'</button>').join('');
 }
 
+function templates(){
+  const seen = new Set(), out = [];
+  for (const s of finished().reverse()){
+    const k = s.name ? 'n:'+s.name.toLowerCase() : 's:'+s.entries.map(e=>e.exId).sort().join(',');
+    if (seen.has(k)) continue; seen.add(k); out.push(s);
+    if (out.length>=8) break;
+  }
+  return out;
+}
 function viewWorkout(){
   const ses = active();
   if (!ses){
-    const last = finished().pop();
-    return '<div style="height:24px"></div><button class="btn" data-a="start" style="min-height:72px;font-size:22px">Start new workout</button>'+
-      (last ? '<button class="btn sec" data-a="repeat">Repeat last workout<br></button><div class="muted" style="text-align:center;font-size:14px">Last: '+dateFmt(last.date)+' · '+last.entries.map(exName).map(esc).join(', ')+'</div>' : '');
+    const tp = templates();
+    return '<div style="height:16px"></div><button class="btn" data-a="start" style="min-height:72px;font-size:22px">Start new workout</button>'+
+      (tp.length ? '<h2>Or repeat a workout</h2>'+tp.map(s=>
+        '<button class="item" data-a="repeat" data-id="'+s.id+'"><div class="t"><b>'+esc(s.name||'Workout')+'</b><span>'+s.entries.map(exName).map(esc).join(', ')+'<br>Last done '+dateFmt(s.date)+'</span></div><span class="chev">›</span></button>').join('') : '');
   }
   const cards = ses.entries.map(en => {
     const lt = lastTime(en.exId, ses);
@@ -179,12 +189,12 @@ function viewWorkout(){
       '<div class="entry">'+field('w-'+en.exId,'Weight',p?num(p.w):'','decimal','w')+field('r-'+en.exId,'Reps',p?String(p.r):'','numeric','r')+
       '<button class="btn" data-a="addSet" data-id="'+en.exId+'">+ Add set '+(en.sets.length+1)+'</button></div></div>';
   }).join('');
-  return '<div class="muted" style="margin:0 2px 12px">'+dateFmt(ses.date,{weekday:'long',month:'long',day:'numeric'})+'</div>'+cards+
+  return '<input class="txt" id="wname" placeholder="Workout name (optional, e.g. Day A)" value="'+esc(ses.name||'')+'" autocomplete="off"><div class="muted" style="margin:0 2px 12px">'+dateFmt(ses.date,{weekday:'long',month:'long',day:'numeric'})+'</div>'+cards+
     '<button class="btn sec" data-a="pick">+ Add exercise</button><button class="btn good" data-a="finish">Finish workout</button>';
 }
 function sessionItem(s){
   const n = s.entries.reduce((a,e)=>a+e.sets.length,0);
-  return '<button class="item" data-a="openSession" data-id="'+s.id+'"><div class="t"><b>'+dateFmt(s.date,{weekday:'long',month:'short',day:'numeric'})+'</b><span>'+
+  return '<button class="item" data-a="openSession" data-id="'+s.id+'"><div class="t"><b>'+(s.name?esc(s.name)+' · ':'')+dateFmt(s.date,{weekday:'short',month:'short',day:'numeric'})+'</b><span>'+
     s.entries.map(exName).map(esc).join(', ')+' · '+n+' sets</span></div><span class="chev">›</span></button>';
 }
 function viewHistory(){
@@ -273,8 +283,8 @@ const A = {
   bg:(el,ev)=>{ if(ev.target===el){ if(askRes) answer(false); else closeSheet(); } },
   askYes:()=>answer(true), askNo:()=>answer(false), close:()=>closeSheet(),
   start:()=>{ if(active())return; const s={id:uid(),date:todayStr(),startedAt:Date.now(),finished:false,entries:[]}; S.sessions.push(s); S.activeId=s.id; save(); render(); openPicker(); },
-  repeat:()=>{ const last=finished().pop(); if(!last||active())return;
-    const s={id:uid(),date:todayStr(),startedAt:Date.now(),finished:false,entries:last.entries.map(e=>({exId:e.exId,name:e.name,sets:[]}))};
+  repeat:el=>{ const last=S.sessions.find(x=>x.id===el.dataset.id); if(!last||active())return;
+    const s={id:uid(),name:last.name||'',date:todayStr(),startedAt:Date.now(),finished:false,entries:last.entries.map(e=>({exId:e.exId,name:e.name,sets:[]}))};
     S.sessions.push(s); S.activeId=s.id; save(); render(); },
   pick:openPicker,
   pickEx:el=>{ addEntry(el.dataset.id); save(); render(); $('plist').innerHTML=pickerList(); },
@@ -309,7 +319,8 @@ const A = {
   doPaste:()=>restore($('pt').value), pickFile:()=>{ $('file').value=''; $('file').click(); }
 };
 document.addEventListener('click', ev => { const el=ev.target.closest('[data-a]'); if(el&&A[el.dataset.a]) A[el.dataset.a](el,ev); });
-document.addEventListener('input', ev => { if(ev.target.id==='pq'){ ui.q=ev.target.value; $('plist').innerHTML=pickerList(); } });
+document.addEventListener('input', ev => { if(ev.target.id==='wname'){ const s=active(); if(s){ s.name=ev.target.value.trim(); save(); } }
+  if(ev.target.id==='pq'){ ui.q=ev.target.value; $('plist').innerHTML=pickerList(); } });
 document.addEventListener('keydown', ev => {
   if (ev.key!=='Enter') return;
   if (ev.target.id==='pq'){ ev.preventDefault(); const b=document.querySelector('[data-a=createEx]'); if(b) b.click(); }
